@@ -18,6 +18,6 @@ _nwplay() {
       for w in "${!COMPREPLY[@]}"; do COMPREPLY[w]=$head${COMPREPLY[w]}; done
       return ;;
   esac
-  mapfile -t COMPREPLY < <(compgen -W "-s --server -u --user --all --dm-user -n --dry-run -l --list -V --version -h --help" -- "$cur")
+  mapfile -t COMPREPLY < <(compgen -W "-s --server -u --user --all --dm-user -n --dry-run -f --force -l --list -V --version -h --help" -- "$cur")
 }
 complete -F _nwplay nwplay

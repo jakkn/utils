@@ -11,6 +11,7 @@ _arguments -s \
   '--dm-user[launch this profile as DM]:profile:($profiles)' \
   '--all[launch every profile]' \
   '(-n --dry-run)'{-n,--dry-run}'[print commands, launch nothing]' \
+  '(-f --force)'{-f,--force}'[launch even if profiles share a directory]' \
   '(-l --list)'{-l,--list}'[list servers, profiles and aliases]' \
   '(-V --version)'{-V,--version}'[show version]' \
   '(-h --help)'{-h,--help}'[show help]'

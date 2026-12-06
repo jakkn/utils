@@ -62,8 +62,10 @@ Caveats:
 ### Troubleshooting
 
 - `Failed to set up alias: HD0 ... database is locked`: two clients share one
-  directory. Check the profile's `nwn.ini`: `HD0` and the other aliases must
-  point at that profile's own directory. `nwplay` warns about this.
+  directory. `nwplay` now refuses to launch such a pair and names both
+  profiles. Fix the profile's `nwn.ini` (`HD0` and the other aliases must point
+  at its own directory), launch only one of them, or pass `--force`.
+  A single profile with a wrong `HD0` still launches, with a warning.
 
 ## License
 

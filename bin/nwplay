@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 
 CONFIG="${NWPLAY_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/nwplay/config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -32,6 +32,7 @@ Flags:
                         launch this profile as DM (-dmc, DM password); others
                         launch as players. Adds the profile if not listed.
   -n, --dry-run         print commands (passwords masked), launch nothing
+  -f, --force           launch even if two profiles share one directory
   -l, --list            list servers, profiles and aliases
   -V, --version         show version
   -h, --help            show this help
@@ -45,7 +46,7 @@ USAGE
 
 die() { printf 'nwplay: %s\n' "$1" >&2; exit 2; }
 
-server="" dm_user="" dry=0 all=0 list=0
+server="" dm_user="" dry=0 all=0 list=0 force=0
 profiles=()
 
 # Accept "a,b,c" as well as repeated -u.
@@ -64,6 +65,7 @@ while (($#)); do
     --dm-user)    [[ $# -ge 2 ]] || die "$1 needs a value"; dm_user=$2; shift ;;
     --all)        all=1 ;;
     -n|--dry-run) dry=1 ;;
+    -f|--force)   force=1 ;;
     -l|--list)    list=1 ;;
     -V|--version) echo "nwplay $VERSION"; exit 0 ;;
     -h|--help)    usage; exit 0 ;;
@@ -181,6 +183,30 @@ for p in "${resolved[@]}"; do
     if ((dry)); then PASS_FOR[$mode]=""; else PASS_FOR[$mode]=$(resolve_pass "$raw"); fi
   fi
 done
+
+# Two clients must not share a user directory (the second fails with "database is locked").
+# A profile's real directory is its nwn.ini HD0 alias if set, else its own directory.
+effective_dir() {
+  local d=${PROFILE_DIR[$1]} hd=""
+  [[ -r $d/nwn.ini ]] && hd=$(sed -n 's/^HD0=//Ip' "$d/nwn.ini" | head -1)
+  readlink -m -- "${hd:-$d}"
+}
+declare -A dir_owner=()
+conflicts=()
+for p in "${uniq_profiles[@]}"; do
+  e=$(effective_dir "$p")
+  if [[ -n ${dir_owner[$e]:-} ]]; then
+    conflicts+=("'${dir_owner[$e]}' and '$p' both use $e")
+  else
+    dir_owner[$e]=$p
+  fi
+done
+if ((${#conflicts[@]})); then
+  printf 'nwplay: profiles share a directory:\n' >&2
+  printf '  %s\n' "${conflicts[@]}" >&2
+  ((force)) || die "refusing to launch. Fix the profile's nwn.ini (HD0 and the other aliases must point at its own directory), launch one of them, or pass --force"
+  echo "nwplay: --force given, launching anyway" >&2
+fi
 
 # --- launch ---
 for p in "${uniq_profiles[@]}"; do
