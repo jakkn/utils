@@ -1,0 +1,200 @@
+#!/bin/bash
+# nwplay — launch NWN:EE clients (player or DM) against a configured server.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -euo pipefail
+
+VERSION="0.1.0"
+
+CONFIG="${NWPLAY_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/nwplay/config}"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+usage() {
+  cat <<'USAGE'
+nwplay — launch one or more NWN:EE clients against a server
+
+Examples:
+  nwplay                          player on the default server, default profile
+  nwplay -s staging -u default,2
+  nwplay -s prod --dm-user 2      one DM client on prod
+  nwplay -s prod --all --dm-user 2
+                                  profile 2 as DM, every other profile as player
+  nwplay -n -s prod --all         show what would run
+
+Usage: nwplay [flags]
+
+Flags:
+  -s, --server <name>   server defined in the config   (default: DEFAULT_SERVER, else first)
+  -u, --user <profile>  profile name or alias; repeatable or comma-separated
+                        (-u 1,2)                          (default: first profile)
+      --all             launch every profile
+      --dm-user <profile>
+                        launch this profile as DM (-dmc, DM password); others
+                        launch as players. Adds the profile if not listed.
+  -n, --dry-run         print commands (passwords masked), launch nothing
+  -l, --list            list servers, profiles and aliases
+  -V, --version         show version
+  -h, --help            show this help
+
+Profiles are NWN user directories. Unless the config defines PROFILE_DIR, they
+are discovered as ~/.local/share/*/nwn.ini (backups skipped); "Neverwinter
+Nights" is called "default", others use their directory name.
+Config: $NWPLAY_CONFIG or ~/.config/nwplay/config (see examples/nwplay.config).
+USAGE
+}
+
+die() { printf 'nwplay: %s\n' "$1" >&2; exit 2; }
+
+server="" dm_user="" dry=0 all=0 list=0
+profiles=()
+
+# Accept "a,b,c" as well as repeated -u.
+add_profiles() {
+  local part parts
+  IFS=, read -ra parts <<<"$1"
+  for part in "${parts[@]}"; do [[ -z $part ]] || profiles+=("$part"); done
+}
+
+while (($#)); do
+  case $1 in
+    -s|--server)  [[ $# -ge 2 ]] || die "$1 needs a value"; server=$2; shift ;;
+    -u|--user)    [[ $# -ge 2 ]] || die "$1 needs a value"; add_profiles "$2"; shift ;;
+    -u?*)         add_profiles "${1#-u}" ;;
+    --user=*)     add_profiles "${1#--user=}" ;;
+    --dm-user)    [[ $# -ge 2 ]] || die "$1 needs a value"; dm_user=$2; shift ;;
+    --all)        all=1 ;;
+    -n|--dry-run) dry=1 ;;
+    -l|--list)    list=1 ;;
+    -V|--version) echo "nwplay $VERSION"; exit 0 ;;
+    -h|--help)    usage; exit 0 ;;
+    *) printf 'nwplay: unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# --- defaults, then user config (bash syntax, see examples/nwplay.config) ---
+NWN_DIR="$HOME/.local/share/Steam/steamapps/common/Neverwinter Nights"
+declare -A PROFILE_DIR=() ALIAS=()
+PROFILE_ORDER=()
+DEFAULT_SERVER=""
+SERVER_ORDER=(local)
+declare -A SERVER_HOST=([local]=localhost)
+declare -A SERVER_PLAYER_PASS=() SERVER_DM_PASS=()
+
+# shellcheck disable=SC1090
+[[ -r $CONFIG ]] && source "$CONFIG"
+
+# Find profiles: any ~/.local/share/<dir>/nwn.ini, skipping likely backups.
+discover_profiles() {
+  local ini d name
+  shopt -s nullglob
+  for ini in "$DATA_HOME"/*/nwn.ini; do
+    d=${ini%/nwn.ini}; name=${d##*/}
+    case ${name,,} in
+      *.bak|*.bak.*|*.old|*.orig|*.tmp|*~|*backup*|*-copy|*" copy") continue ;;
+    esac
+    if [[ $name == "Neverwinter Nights" ]]; then name=default; else name=${name// /-}; fi
+    PROFILE_DIR[$name]=$d
+  done
+  shopt -u nullglob
+}
+
+profile_source=config
+if ((${#PROFILE_DIR[@]} == 0)); then discover_profiles; profile_source=discovered; fi
+
+# Stable order: as configured, else "default" first then alphabetical.
+if ((${#PROFILE_ORDER[@]} == 0)) && ((${#PROFILE_DIR[@]})); then
+  [[ -z ${PROFILE_DIR[default]:-} ]] || PROFILE_ORDER=(default)
+  while IFS= read -r n; do
+    [[ -n $n && $n != default ]] && PROFILE_ORDER+=("$n")
+  done < <(printf '%s\n' "${!PROFILE_DIR[@]}" | sort)
+fi
+
+# Warn if a profile's nwn.ini points HD0 at a different directory (shared dir => lock errors).
+check_profile() {
+  local d=${PROFILE_DIR[$1]} hd
+  [[ -r $d/nwn.ini ]] || return 0
+  hd=$(sed -n 's/^HD0=//Ip' "$d/nwn.ini" | head -1)
+  hd=${hd%/}
+  [[ -z $hd || $hd == "${d%/}" ]] || \
+    echo "nwplay: warning: profile '$1': nwn.ini HD0 points to '$hd', not '${d%/}'" >&2
+}
+
+if ((list)); then
+  echo "Servers:";  for s in "${SERVER_ORDER[@]}"; do printf '  %-12s %s\n' "$s" "${SERVER_HOST[$s]:-?}"; done
+  echo "Profiles ($profile_source):"
+  for p in "${PROFILE_ORDER[@]}"; do printf '  %-14s %s\n' "$p" "${PROFILE_DIR[$p]:-?}"; check_profile "$p"; done
+  if ((${#ALIAS[@]})); then
+    echo "Aliases:"
+    while IFS= read -r a; do printf '  %-14s -> %s\n' "$a" "${ALIAS[$a]}"; done < <(printf '%s\n' "${!ALIAS[@]}" | sort)
+  fi
+  exit 0
+fi
+
+# Map an alias to a profile name and check the profile exists.
+resolve_profile() {
+  local n=$1
+  [[ -z ${ALIAS[$n]+x} ]] || n=${ALIAS[$n]}
+  if [[ -z ${PROFILE_DIR[$n]:-} ]]; then
+    local aliases=("${!ALIAS[@]}")
+    die "unknown profile '$1' (have: ${PROFILE_ORDER[*]:-none}; aliases: ${aliases[*]:-none}; see --list)"
+  fi
+  printf '%s' "$n"
+}
+
+# Resolve a password value: plain text, or "cmd:<shell command>" run at launch.
+resolve_pass() {
+  local v=$1
+  if [[ $v == cmd:* ]]; then
+    ${v#cmd:} || die "password command failed: ${v#cmd:}"
+  else
+    printf '%s' "$v"
+  fi
+}
+
+# --- validate everything before launching anything ---
+[[ -n $server ]] || server=${DEFAULT_SERVER:-${SERVER_ORDER[0]}}
+host=${SERVER_HOST[$server]:-}
+[[ -n $host ]] || die "unknown server '$server' (have: ${SERVER_ORDER[*]}; see --list)"
+
+((${#PROFILE_ORDER[@]})) || die "no profiles found (looked for $DATA_HOME/*/nwn.ini; or set PROFILE_DIR in $CONFIG)"
+
+if ((all)); then profiles=("${PROFILE_ORDER[@]}"); fi
+((${#profiles[@]})) || [[ -n $dm_user ]] || profiles=("${PROFILE_ORDER[0]}")
+if [[ -n $dm_user ]]; then
+  dm_user=$(resolve_profile "$dm_user")
+  profiles+=("$dm_user")   # --dm-user launches that profile even if not listed
+fi
+resolved=()
+for p in "${profiles[@]}"; do r=$(resolve_profile "$p"); resolved+=("$r"); done
+[[ -x $NWN_DIR/bin/linux-x86/nwmain-linux ]] || ((dry)) || die "nwmain-linux not found in $NWN_DIR (set NWN_DIR in $CONFIG)"
+
+# Resolve each password once, and only if some client needs it.
+declare -A seen=() PASS_FOR=()
+uniq_profiles=()
+for p in "${resolved[@]}"; do
+  [[ -z ${seen[$p]:-} ]] || continue; seen[$p]=1; uniq_profiles+=("$p")
+  [[ $p == "$dm_user" ]] && mode=dm || mode=player
+  if [[ -z ${PASS_FOR[$mode]+x} ]]; then
+    if [[ $mode == dm ]]; then raw=${SERVER_DM_PASS[$server]:-}; else raw=${SERVER_PLAYER_PASS[$server]:-}; fi
+    [[ -n $raw ]] || echo "nwplay: note: no $mode password for '$server'; connecting without one" >&2
+    if ((dry)); then PASS_FOR[$mode]=""; else PASS_FOR[$mode]=$(resolve_pass "$raw"); fi
+  fi
+done
+
+# --- launch ---
+for p in "${uniq_profiles[@]}"; do
+  [[ $p == "$dm_user" ]] && mode=dm || mode=player
+  check_profile "$p"
+  args=(+connect "$host" +password "${PASS_FOR[$mode]}" -userdirectory "${PROFILE_DIR[$p]}")
+  [[ $mode == dm ]] && args=(-dmc "${args[@]}")
+  if ((dry)); then
+    masked=("${args[@]}"); for i in "${!masked[@]}"; do
+      [[ ${masked[i]} == +password ]] && masked[i+1]='****'; done
+    printf '%s [%s]: (cd %q && ./nwmain-linux' "$p" "$mode" "$NWN_DIR/bin/linux-x86"
+    printf ' %q' "${masked[@]}"; printf ')\n'
+  else
+    echo "Launching $mode client '$p' -> $server ($host)" >&2
+    (cd "$NWN_DIR/bin/linux-x86" && exec ./nwmain-linux "${args[@]}") &
+  fi
+done

@@ -1,0 +1,16 @@
+#compdef nwplay
+_nwplay_names() { nwplay -l 2>/dev/null | awk -v sec="$1" '/^[A-Za-z]/ {cur = (index($0, sec) == 1); next} cur && NF {print $1}' }
+
+local -a servers profiles
+servers=(${(f)"$(_nwplay_names Servers)"})
+profiles=(${(f)"$(_nwplay_names Profiles)"} ${(f)"$(_nwplay_names Aliases)"})
+
+_arguments -s \
+  '(-s --server)'{-s,--server}'[server from the config]:server:($servers)' \
+  '*'{-u,--user}'[profile or alias, repeatable or comma-separated]:profile:_sequence compadd - $profiles' \
+  '--dm-user[launch this profile as DM]:profile:($profiles)' \
+  '--all[launch every profile]' \
+  '(-n --dry-run)'{-n,--dry-run}'[print commands, launch nothing]' \
+  '(-l --list)'{-l,--list}'[list servers, profiles and aliases]' \
+  '(-V --version)'{-V,--version}'[show version]' \
+  '(-h --help)'{-h,--help}'[show help]'
