@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-VERSION="0.2.0"
+VERSION="0.3.0"
 
 CONFIG="${NWPLAY_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/nwplay/config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -33,6 +33,9 @@ Flags:
                         launch as players. Adds the profile if not listed.
   -n, --dry-run         print commands (passwords masked), launch nothing
   -f, --force           launch even if two profiles share one directory
+      --wait            stay in the foreground until the client(s) exit and
+                        return the client's exit code. One client is exec'd
+                        (no fork), e.g. under gamescope. stdio is passed through.
   -l, --list            list servers, profiles and aliases
   -V, --version         show version
   -h, --help            show this help
@@ -41,12 +44,14 @@ Profiles are NWN user directories. Unless the config defines PROFILE_DIR, they
 are discovered as ~/.local/share/*/nwn.ini (backups skipped); "Neverwinter
 Nights" is called "default", others use their directory name.
 Config: $NWPLAY_CONFIG or ~/.config/nwplay/config (see examples/nwplay.config).
+Environment: NWPLAY_PASSWORD / NWPLAY_DM_PASSWORD override the configured player /
+DM password for this run (plain text; not passed on to the client).
 USAGE
 }
 
 die() { printf 'nwplay: %s\n' "$1" >&2; exit 2; }
 
-server="" dm_user="" dry=0 all=0 list=0 force=0
+server="" dm_user="" dry=0 all=0 list=0 force=0 wait=0
 profiles=()
 
 # Accept "a,b,c" as well as repeated -u.
@@ -66,6 +71,7 @@ while (($#)); do
     --all)        all=1 ;;
     -n|--dry-run) dry=1 ;;
     -f|--force)   force=1 ;;
+    --wait)       wait=1 ;;
     -l|--list)    list=1 ;;
     -V|--version) echo "nwplay $VERSION"; exit 0 ;;
     -h|--help)    usage; exit 0 ;;
@@ -178,11 +184,15 @@ for p in "${resolved[@]}"; do
   [[ -z ${seen[$p]:-} ]] || continue; seen[$p]=1; uniq_profiles+=("$p")
   [[ $p == "$dm_user" ]] && mode=dm || mode=player
   if [[ -z ${PASS_FOR[$mode]+x} ]]; then
+    # An environment override wins over the config, for this run only.
+    if [[ $mode == dm && -n ${NWPLAY_DM_PASSWORD+x} ]]; then PASS_FOR[dm]=$NWPLAY_DM_PASSWORD; continue; fi
+    if [[ $mode == player && -n ${NWPLAY_PASSWORD+x} ]]; then PASS_FOR[player]=$NWPLAY_PASSWORD; continue; fi
     if [[ $mode == dm ]]; then raw=${SERVER_DM_PASS[$server]:-}; else raw=${SERVER_PLAYER_PASS[$server]:-}; fi
     [[ -n $raw ]] || echo "nwplay: note: no $mode password for '$server'; connecting without one" >&2
     if ((dry)); then PASS_FOR[$mode]=""; else PASS_FOR[$mode]=$(resolve_pass "$raw"); fi
   fi
 done
+unset NWPLAY_PASSWORD NWPLAY_DM_PASSWORD   # don't hand them on to the client
 
 # Two clients must not share a user directory (the second fails with "database is locked").
 # A profile's real directory is its nwn.ini HD0 alias if set, else its own directory.
@@ -209,6 +219,7 @@ if ((${#conflicts[@]})); then
 fi
 
 # --- launch ---
+pids=()
 for p in "${uniq_profiles[@]}"; do
   [[ $p == "$dm_user" ]] && mode=dm || mode=player
   check_profile "$p"
@@ -219,8 +230,29 @@ for p in "${uniq_profiles[@]}"; do
       [[ ${masked[i]} == +password ]] && masked[i+1]='****'; done
     printf '%s [%s]: (cd %q && ./nwmain-linux' "$p" "$mode" "$NWN_DIR/bin/linux-x86"
     printf ' %q' "${masked[@]}"; printf ')\n'
+  elif ((wait && ${#uniq_profiles[@]} == 1)); then
+    # One client in the foreground: become it, so the caller owns the process and its signals.
+    echo "Launching $mode client '$p' -> $server ($host)" >&2
+    cd "$NWN_DIR/bin/linux-x86"
+    exec ./nwmain-linux "${args[@]}"
+  elif ((wait)); then
+    echo "Launching $mode client '$p' -> $server ($host)" >&2
+    (cd "$NWN_DIR/bin/linux-x86" && exec ./nwmain-linux "${args[@]}") <&0 &   # <&0 keeps stdin
+    pids+=($!)
   else
     echo "Launching $mode client '$p' -> $server ($host)" >&2
     (cd "$NWN_DIR/bin/linux-x86" && exec ./nwmain-linux "${args[@]}") &
   fi
 done
+
+# --wait with several clients: forward termination to them, then wait for all.
+# Exit with the first non-zero client exit code.
+if ((${#pids[@]})); then
+  trap 'kill "${pids[@]}" 2>/dev/null' TERM INT HUP
+  rc=0
+  for pid in "${pids[@]}"; do
+    wait "$pid" && continue
+    s=$?; ((rc)) || rc=$s
+  done
+  exit "$rc"
+fi

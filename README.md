@@ -59,6 +59,42 @@ Caveats:
 - `nwmain` takes the password as a command-line argument, so it is visible in
   `ps` while a client runs. Dry runs mask it.
 
+### Foreground mode (`--wait`)
+
+By default `nwplay` starts the clients in the background and returns at once.
+With `--wait` it stays in the foreground and exits with the client's exit code:
+
+- One client: `nwplay` `exec`s `nwmain-linux`, so the client takes its place and
+  is the caller's direct child, and gets its signals.
+- Several clients: `nwplay` waits for all of them, passes on `SIGTERM`, `SIGINT`
+  and `SIGHUP`, and exits with the first non-zero exit code.
+- stdin, stdout and stderr are passed through. `nwplay` itself writes one
+  "Launching ..." line to stderr per client and nothing to stdout.
+
+This makes it usable as the command under a wrapper that needs a foreground
+process, for example a headless compositor:
+
+```bash
+gamescope --backend headless -W 1024 -H 768 -w 1024 -h 768 -- nwplay --wait -s local -u 2
+```
+
+`-n/--dry-run` still only prints the commands, with the password masked.
+
+### Overriding the password for one run
+
+`NWPLAY_PASSWORD` (player clients) and `NWPLAY_DM_PASSWORD` (the DM client)
+override the configured password for that run only. They are plain text, win
+over the config (even when set to an empty string), and are removed from the
+environment before the client starts.
+
+```bash
+NWPLAY_PASSWORD=temporary nwplay --wait -s local -u 2
+```
+
+This matters when a server sets a temporary password while it boots: a client
+that offers any other password in that window is refused and does not retry.
+Pass the temporary one for that run, or start the client after the window.
+
 ### Troubleshooting
 
 - `Failed to set up alias: HD0 ... database is locked`: two clients share one
