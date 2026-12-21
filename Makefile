@@ -2,7 +2,7 @@ PREFIX ?= $(HOME)/.local
 BASH_COMP = $(PREFIX)/share/bash-completion/completions
 ZSH_COMP  = $(PREFIX)/share/zsh/site-functions
 
-.PHONY: install uninstall check
+.PHONY: install uninstall check test
 install:
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(BASH_COMP) $(DESTDIR)$(ZSH_COMP)
 	for f in bin/*; do install -m755 $$f $(DESTDIR)$(PREFIX)/bin/; done
@@ -16,4 +16,7 @@ uninstall:
 	for f in completions/_*; do rm -f $(DESTDIR)$(ZSH_COMP)/$$(basename $$f); done
 
 check:
-	shellcheck bin/* completions/*.bash
+	shellcheck bin/* completions/*.bash tests/run.sh
+
+test:
+	bash tests/run.sh

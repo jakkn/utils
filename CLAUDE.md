@@ -18,22 +18,25 @@ for usage.
 Run before every commit:
 
 ```bash
-make check                     # shellcheck on bin/* and completions/*.bash
+make check                     # shellcheck on bin/*, completions/*.bash and tests/run.sh
+make test                      # tests/run.sh: fake client and fixtures, no game needed
 zsh -n completions/_<tool>     # zsh completions are not covered by make check
 ```
 
-Both must pass. Don't add `shellcheck disable` lines without a reason in a comment.
+All must pass. Don't add `shellcheck disable` lines without a reason in a comment.
 
 ## Testing a tool
 
-Tools have a dry-run mode (`nwplay -n`) that prints what would run and starts nothing.
-Test against fixture directories under `$TMPDIR`, not the real home directory:
+`tests/run.sh` builds a fake `nwmain-linux` and fixture profiles in a temp directory and
+runs `nwplay` against them. Add a case there for every behaviour you add or fix, and check
+exit codes as well as output: usage errors are 2, success is 0.
+
+For a quick manual look, tools have a dry-run mode (`nwplay -n`) that prints what would run
+and starts nothing. Point it at fixtures, not the real home directory:
 
 ```bash
 XDG_DATA_HOME=$TMPDIR/fx NWPLAY_CONFIG=/nonexistent ./bin/nwplay -n --all
 ```
-
-Check exit codes as well as output: usage errors are 2, success is 0.
 
 ## Adding a tool
 
