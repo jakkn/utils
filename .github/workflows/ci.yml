@@ -12,7 +12,18 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses the SHA-256 object format. actions/checkout creates a SHA-1
+      # repository, so it cannot fetch 64-character commit ids ("couldn't find remote ref").
+      - name: Checkout (SHA-256 repository)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c "http.extraheader=Authorization: basic $auth" fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
       - name: Install zsh
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
       - name: Lint (shellcheck, bash and zsh syntax)
