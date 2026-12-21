@@ -23,7 +23,8 @@ make test                      # tests/run.sh: fake client and fixtures, no game
 zsh -n completions/_<tool>     # zsh completions are not covered by make check
 ```
 
-All must pass. Don't add `shellcheck disable` lines without a reason in a comment.
+All must pass. CI (`.github/workflows/ci.yml`) runs `make check` and `make test` on every
+push to `main` and every pull request. Don't add `shellcheck disable` lines without a reason in a comment.
 
 ## Testing a tool
 

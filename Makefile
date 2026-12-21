@@ -17,6 +17,8 @@ uninstall:
 
 check:
 	shellcheck bin/* completions/*.bash tests/run.sh
+	bash -n bin/* completions/*.bash tests/run.sh
+	@if command -v zsh >/dev/null; then for f in completions/_*; do zsh -n $$f || exit 1; done; else echo "zsh not installed, zsh completions not syntax-checked"; fi
 
 test:
 	bash tests/run.sh
