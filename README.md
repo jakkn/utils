@@ -59,6 +59,24 @@ Caveats:
 - `nwmain` takes the password as a command-line argument, so it is visible in
   `ps` while a client runs. Dry runs mask it.
 
+### Servers
+
+`-s` takes a server name from the config, or any address as `host[:port]`:
+
+```bash
+nwplay -s staging -u 1
+nwplay -s bop-test.hackeriet.no:5122 -u 1    # not in the config, or on another port
+```
+
+A configured name always wins. Otherwise the value is used as an address if it
+contains a dot or a colon (so a mistyped name like `stagng` is reported as an
+unknown server) and the port, if given, is 1-65535.
+
+An address has no passwords of its own. If a configured server has the same host
+(case-insensitive, port ignored; an exact `host:port` match is preferred),
+`nwplay` uses that server's passwords and says so on stderr. Otherwise it
+connects without a password, or with `NWPLAY_PASSWORD` (see below).
+
 ### Foreground mode (`--wait`)
 
 By default `nwplay` starts the clients in the background and returns at once.
