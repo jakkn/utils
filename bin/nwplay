@@ -158,7 +158,7 @@ resolve_profile() {
 resolve_pass() {
   local v=$1
   if [[ $v == cmd:* ]]; then
-    ${v#cmd:} || die "password command failed: ${v#cmd:}"
+    bash -c "${v#cmd:}" || die "password command failed: ${v#cmd:}"
   else
     printf '%s' "$v"
   fi
@@ -172,7 +172,11 @@ host_part() { local h=$1; [[ $h =~ ^(.*):[0-9]+$ ]] && h=${BASH_REMATCH[1]}; pri
 cred_server=$server   # whose passwords to use
 host=${SERVER_HOST[$server]:-}
 if [[ -z $host ]]; then
-  if [[ $server =~ ^[A-Za-z0-9._-]+(:[0-9]{1,5})?$ && $server == *[.:]* ]]; then
+  known_host=0   # the value is the host of a configured server, e.g. "localhost"
+  for s in "${SERVER_ORDER[@]}"; do
+    [[ -n ${SERVER_HOST[$s]:-} && $(host_part "${SERVER_HOST[$s]}") == "${server,,}" ]] && known_host=1
+  done
+  if [[ $server =~ ^[A-Za-z0-9._-]+(:[0-9]{1,5})?$ ]] && { [[ $server == *[.:]* ]] || ((known_host)); }; then
     port=${server##*:}
     [[ $server != *:* ]] || ((10#$port >= 1 && 10#$port <= 65535)) || die "invalid port in '$server' (1-65535)"
     host=$server cred_server=-
@@ -251,6 +255,7 @@ for p in "${uniq_profiles[@]}"; do
   check_profile "$p"
   args=(+connect "$host" +password "${PASS_FOR[$mode]}" -userdirectory "${PROFILE_DIR[$p]}")
   [[ $mode == dm ]] && args=(-dmc "${args[@]}")
+  ((dry)) || echo "Launching $mode client '$p' -> $server ($host)" >&2
   if ((dry)); then
     masked=("${args[@]}"); for i in "${!masked[@]}"; do
       [[ ${masked[i]} == +password ]] && masked[i+1]='****'; done
@@ -258,15 +263,12 @@ for p in "${uniq_profiles[@]}"; do
     printf ' %q' "${masked[@]}"; printf ')\n'
   elif ((wait && ${#uniq_profiles[@]} == 1)); then
     # One client in the foreground: become it, so the caller owns the process and its signals.
-    echo "Launching $mode client '$p' -> $server ($host)" >&2
     cd "$NWN_DIR/bin/linux-x86"
     exec ./nwmain-linux "${args[@]}"
   elif ((wait)); then
-    echo "Launching $mode client '$p' -> $server ($host)" >&2
     (cd "$NWN_DIR/bin/linux-x86" && exec ./nwmain-linux "${args[@]}") <&0 &   # <&0 keeps stdin
     pids+=($!)
   else
-    echo "Launching $mode client '$p' -> $server ($host)" >&2
     (cd "$NWN_DIR/bin/linux-x86" && exec ./nwmain-linux "${args[@]}") &
   fi
 done
