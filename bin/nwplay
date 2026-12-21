@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-VERSION="0.3.0"
+VERSION="0.4.0"
 
 CONFIG="${NWPLAY_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/nwplay/config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -16,6 +16,7 @@ nwplay — launch one or more NWN:EE clients against a server
 Examples:
   nwplay                          player on the default server, default profile
   nwplay -s staging -u default,2
+  nwplay -s bop-test.hackeriet.no:5122 -u 1   any server by address
   nwplay -s prod --dm-user 2      one DM client on prod
   nwplay -s prod --all --dm-user 2
                                   profile 2 as DM, every other profile as player
@@ -24,7 +25,10 @@ Examples:
 Usage: nwplay [flags]
 
 Flags:
-  -s, --server <name>   server defined in the config   (default: DEFAULT_SERVER, else first)
+  -s, --server <name|host[:port]>
+                        configured server, or an address (default: DEFAULT_SERVER,
+                        else first). An address reuses the passwords of a
+                        configured server with the same host.
   -u, --user <profile>  profile name or alias; repeatable or comma-separated
                         (-u 1,2)                          (default: first profile)
       --all             launch every profile
@@ -162,8 +166,30 @@ resolve_pass() {
 
 # --- validate everything before launching anything ---
 [[ -n $server ]] || server=${DEFAULT_SERVER:-${SERVER_ORDER[0]}}
+# A configured name wins. Otherwise accept host[:port] (it must contain a dot or a colon, so
+# a mistyped name is reported as unknown instead of being used as a host name).
+host_part() { local h=$1; [[ $h =~ ^(.*):[0-9]+$ ]] && h=${BASH_REMATCH[1]}; printf '%s' "${h,,}"; }
+cred_server=$server   # whose passwords to use
 host=${SERVER_HOST[$server]:-}
-[[ -n $host ]] || die "unknown server '$server' (have: ${SERVER_ORDER[*]}; see --list)"
+if [[ -z $host ]]; then
+  if [[ $server =~ ^[A-Za-z0-9._-]+(:[0-9]{1,5})?$ && $server == *[.:]* ]]; then
+    port=${server##*:}
+    [[ $server != *:* ]] || ((10#$port >= 1 && 10#$port <= 65535)) || die "invalid port in '$server' (1-65535)"
+    host=$server cred_server=-
+    # Reuse the passwords of a configured server with the same address, preferring an exact match.
+    for s in "${SERVER_ORDER[@]}"; do
+      [[ ${SERVER_HOST[$s]:-} == "$server" ]] && { cred_server=$s; break; }
+    done
+    if [[ $cred_server == - ]]; then
+      for s in "${SERVER_ORDER[@]}"; do
+        [[ -n ${SERVER_HOST[$s]:-} && $(host_part "${SERVER_HOST[$s]}") == "$(host_part "$server")" ]] && { cred_server=$s; break; }
+      done
+    fi
+    [[ $cred_server == - ]] || echo "nwplay: note: '$server' matches server '$cred_server'; using its passwords" >&2
+  else
+    die "unknown server '$server' (have: ${SERVER_ORDER[*]}; or give host[:port]; see --list)"
+  fi
+fi
 
 ((${#PROFILE_ORDER[@]})) || die "no profiles found (looked for $DATA_HOME/*/nwn.ini; or set PROFILE_DIR in $CONFIG)"
 
@@ -187,7 +213,7 @@ for p in "${resolved[@]}"; do
     # An environment override wins over the config, for this run only.
     if [[ $mode == dm && -n ${NWPLAY_DM_PASSWORD+x} ]]; then PASS_FOR[dm]=$NWPLAY_DM_PASSWORD; continue; fi
     if [[ $mode == player && -n ${NWPLAY_PASSWORD+x} ]]; then PASS_FOR[player]=$NWPLAY_PASSWORD; continue; fi
-    if [[ $mode == dm ]]; then raw=${SERVER_DM_PASS[$server]:-}; else raw=${SERVER_PLAYER_PASS[$server]:-}; fi
+    if [[ $mode == dm ]]; then raw=${SERVER_DM_PASS[$cred_server]:-}; else raw=${SERVER_PLAYER_PASS[$cred_server]:-}; fi
     [[ -n $raw ]] || echo "nwplay: note: no $mode password for '$server'; connecting without one" >&2
     if ((dry)); then PASS_FOR[$mode]=""; else PASS_FOR[$mode]=$(resolve_pass "$raw"); fi
   fi
